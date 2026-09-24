@@ -1,0 +1,8 @@
+interface:
+  display_name: "Jev 自動判断"
+  short_description: "候補選択や根拠評価を Jev で自動的に先行判断する"
+  default_prompt: "Use $jev-into-codex to make a structured Jev decision before selecting the next action."
+policy:
+  products:
+    - "CODEX"
+  allow_implicit_invocation: true
