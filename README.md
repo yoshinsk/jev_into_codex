@@ -113,7 +113,7 @@ TypeSafe スキルを使い、問い合わせ本文を担当部署へ振り分�
 | `confidence` | `Choice` と `Score` の確率分布の集中度を要約した値。操作権限ではない |
 | フォールバック | Jev が不確実・利用不可・想定外のときに戻す、コード、Codex、または人の確認経路 |
 
-このガイドで解決しない判断や改善提案は、[GitHub Issues](https://github.com/yoshinsk/jev_into_coodex/issues) に対象システム、判断候補、誤判定時の影響、匿名化した代表例を添えて記録する。
+このガイドで解決しない判断や改善提案は、[GitHub Issues](https://github.com/yoshinsk/jev_into_codex/issues) に対象システム、判断候補、誤判定時の影響、匿名化した代表例を添えて記録する。
 
 ## 参考資料
 
