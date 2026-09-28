@@ -1,12 +1,12 @@
 ---
 name: jev-into-codex
-description: Proactively call Jev before an agent makes a semantic decision that selects, ranks, classifies, scores, or checks supplied evidence against defined criteria. Use when that judgment changes the next action; skip deterministic computation, generation, unbounded strategy, secrets, and irreversible authorization.
+description: "Automatically and proactively call Jev, without waiting for an explicit $jev-into-codex mention, whenever the next action depends on a bounded semantic judgment over supplied non-sensitive evidence: select, rank, route, classify, score, or verify candidates against defined criteria. Skip deterministic computation, generation, unbounded strategy, secrets, and irreversible authorization."
 license: MIT
 ---
 
 # Jev による自動判断
 
-このスキルが選択されたら、次の行動を決める前に Jev で意味判断を行う。対象は、与えられた候補からの選択、候補の順位付け、定義済み基準での分類・採点、証拠の十分性または条件成立の確認である。Codex は候補・基準・実行を担当し、Jev は狭く定義した判断だけを返す。
+このスキルが選択されたら、ユーザーが `$jev-into-codex` を指定していなくても、次の行動を決める前に Jev で意味判断を行う。対象は、与えられた候補からの選択、候補の順位付け、定義済み基準での分類・採点、証拠の十分性または条件成立の確認である。Codex は候補・基準・実行を担当し、Jev は狭く定義した判断だけを返す。
 
 ## 呼ぶ条件
 
@@ -23,10 +23,11 @@ license: MIT
 
 1. 状態を必要最小限に絞り、候補と基準を Codex 側で明示する。候補外があり得る `Choice` には `other` または `none` を含める。
 2. 一問一義で `choice`、`score`、`noul` を定義する。独立した質問は同じリクエストにまとめる。
-3. スキル内の `scripts/jev_decide.py` に JSON を渡す。API キーは `TYPESAFE_API_KEY` の環境変数からだけ読む。キーをファイル、コマンド引数、標準出力、ログへ書かない。
+3. スキルバンドルにある `scripts/jev_decide.py` に JSON を渡す。Codex の作業ディレクトリを前提にした相対パスは使わず、スキルの絶対パスを解決する。Windows では次のように実行する。API キーは `TYPESAFE_API_KEY` の環境変数からだけ読む。キーをファイル、コマンド引数、標準出力、ログへ書かない。
 
    ```powershell
-   python scripts/jev_decide.py --input request.json
+   $jevSkill = Join-Path $env:USERPROFILE ".codex\skills\jev-into-codex"
+   python (Join-Path $jevSkill "scripts\jev_decide.py") --input request.json
    ```
 
    `--dry-run` は API を呼ばず、リクエストの型、サイズ、機密情報ゲートを確認する。

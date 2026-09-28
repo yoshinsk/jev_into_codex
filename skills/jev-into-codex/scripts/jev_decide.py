@@ -71,6 +71,12 @@ def is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def is_token_count(value: Any) -> bool:
+    """API の usage に含まれる、0 以上の整数トークン数だけを受け入れる。"""
+
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def validate_question(question_id: str, question: Any) -> str | None:
     """公式 API の Choice・Score・Noul の必須形状を、送信前に局所検証する。"""
 
@@ -174,6 +180,11 @@ def validate_response(request: dict[str, Any], response: Any) -> str | None:
 
     if not isinstance(response, dict) or not isinstance(response.get("model"), str):
         return "response is missing model metadata"
+    usage = response.get("usage")
+    if not isinstance(usage, dict) or not all(
+        is_token_count(usage.get(name)) for name in ("input_tokens", "output_tokens")
+    ):
+        return "response has invalid usage metadata"
     answers = response.get("answers")
     if not isinstance(answers, dict) or set(answers) != set(request["questions"]):
         return "response answer ids do not match request question ids"
@@ -203,10 +214,21 @@ def validate_response(request: dict[str, Any], response: Any) -> str | None:
                 return f"choice '{question_id}' is not the highest-probability option"
         else:
             expected = {str(index) for index in range(len(question["criteria"]))}
-            if not is_number(answer.get("score")):
+            score = answer.get("score")
+            legend = answer.get("legend")
+            probabilities = answer.get("probabilities")
+            if not is_number(score) or not 0 <= score <= len(expected) - 1:
                 return f"score '{question_id}' is not numeric"
-            if not validate_probability_map(answer.get("probabilities"), expected):
+            if not isinstance(legend, dict) or set(legend) != expected or not all(
+                isinstance(level, str) and isinstance(description, str)
+                for level, description in legend.items()
+            ):
+                return f"score '{question_id}' has invalid legend"
+            if not validate_probability_map(probabilities, expected):
                 return f"score '{question_id}' has invalid probabilities"
+            weighted_score = sum(int(level) * float(probability) for level, probability in probabilities.items())
+            if abs(float(score) - weighted_score) > 0.01:
+                return f"score '{question_id}' does not match its probability-weighted value"
 
     return None
 

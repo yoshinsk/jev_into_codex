@@ -34,6 +34,11 @@ REQUEST = {
             "type": "noul",
             "instructions": "Does the message state an urgent service incident?",
         },
+        "severity": {
+            "type": "score",
+            "instructions": "How severe is the user impact?",
+            "criteria": ["No impact", "Limited impact", "Users are blocked"],
+        },
     },
 }
 
@@ -41,10 +46,10 @@ REQUEST = {
 class JevDecideContractTests(unittest.TestCase):
     """外部 API に依存しない契約と fail-open の分岐を確認する。"""
 
-    def test_accepts_a_valid_choice_and_noul_response(self) -> None:
-        """候補・確率・確信度が整合した応答だけを受け入れる。"""
+    def valid_response(self) -> dict:
+        """全質問型と必須メタデータを満たす API 応答の基準値を作る。"""
 
-        response = {
+        return {
             "model": "jev-1.13.0",
             "answers": {
                 "route": {
@@ -54,28 +59,54 @@ class JevDecideContractTests(unittest.TestCase):
                     "probabilities": {"platform": 0.9, "support": 0.1, "other": 0.0},
                 },
                 "urgent": {"type": "noul", "noul": 0.95},
+                "severity": {
+                    "type": "score",
+                    "score": 1.0,
+                    "confidence": 0.8,
+                    "legend": {"0": "No impact", "1": "Limited impact", "2": "Users are blocked"},
+                    "probabilities": {"0": 0.1, "1": 0.8, "2": 0.1},
+                },
             },
+            "usage": {"input_tokens": 120, "output_tokens": 30},
         }
 
+    def test_accepts_a_complete_typed_response(self) -> None:
+        """全型、usage、Score の対応表と確率加重値が整合した応答を受け入れる。"""
+
+        response = self.valid_response()
         self.assertIsNone(jev_decide.validate_response(REQUEST, response))
 
     def test_rejects_a_choice_that_is_not_the_probability_maximum(self) -> None:
         """API 契約に反する選択を通常の判断へ流入させない。"""
 
-        response = {
-            "model": "jev-1.13.0",
-            "answers": {
-                "route": {
-                    "type": "choice",
-                    "choice": "support",
-                    "confidence": 0.8,
-                    "probabilities": {"platform": 0.9, "support": 0.1, "other": 0.0},
-                },
-                "urgent": {"type": "noul", "noul": 0.95},
-            },
-        }
+        response = self.valid_response()
+        response["answers"]["route"]["choice"] = "support"
 
         self.assertIn("highest-probability", jev_decide.validate_response(REQUEST, response) or "")
+
+    def test_rejects_a_score_without_its_required_legend(self) -> None:
+        """Score の水準との対応が欠ける応答を採用しない。"""
+
+        response = self.valid_response()
+        del response["answers"]["severity"]["legend"]
+
+        self.assertIn("invalid legend", jev_decide.validate_response(REQUEST, response) or "")
+
+    def test_rejects_a_score_that_disagrees_with_its_probability_map(self) -> None:
+        """確率加重値と異なる Score を通常の判断へ流入させない。"""
+
+        response = self.valid_response()
+        response["answers"]["severity"]["score"] = 0.0
+
+        self.assertIn("probability-weighted", jev_decide.validate_response(REQUEST, response) or "")
+
+    def test_rejects_a_response_without_required_usage(self) -> None:
+        """応答の必須利用量メタデータがない場合は fail-open にする。"""
+
+        response = self.valid_response()
+        del response["usage"]
+
+        self.assertIn("usage", jev_decide.validate_response(REQUEST, response) or "")
 
     def test_blocks_recognizable_credentials_before_network_use(self) -> None:
         """検出できる API キーを含む状態は送信しない。"""
@@ -90,3 +121,14 @@ class JevDecideContractTests(unittest.TestCase):
         self.assertIsNone(problem)
         self.assertIsNotNone(request)
         self.assertTrue(jev_decide.contains_sensitive_input(request))
+
+    def test_declares_implicit_coding_agent_activation(self) -> None:
+        """Codex が発見時に暗黙起動条件を受け取れるパッケージ構成を保つ。"""
+
+        skill_root = SCRIPT_PATH.parents[1]
+        skill_metadata = (skill_root / "SKILL.md").read_text(encoding="utf-8")
+        agent_metadata = (skill_root / "agents" / "openai.yaml").read_text(encoding="utf-8")
+
+        self.assertIn("without waiting for an explicit $jev-into-codex mention", skill_metadata)
+        self.assertIn('products:\n    - "CODEX"', agent_metadata)
+        self.assertIn("allow_implicit_invocation: true", agent_metadata)

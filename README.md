@@ -23,9 +23,35 @@ npx skills add yoshinsk/jev_into_codex --skill jev-into-codex -g
 
 スキル本体は Python 3.10 以上だけで動きます。HTTP クライアントや TypeSafe SDK の追加導入は不要です。`uv` は文書 lint など、このリポジトリの開発・検証に使えます。
 
+## Windows での API Key 設定
+
+API Key を書くファイルはありません。Windows のユーザー環境変数に保存します。`.env`、リポジトリ内の設定ファイル、PowerShell のコマンド引数へ API Key を書かないでください。
+
+1. Windows の「環境変数」を開く。
+2. 「ユーザー環境変数」で「新規」を選ぶ。
+3. 変数名を `TYPESAFE_API_KEY`、変数値を TypeSafe の API Key にする。
+4. Codex を完全に終了して再起動する。
+
+Codex は起動時の環境変数を子プロセスへ引き継ぎます。再起動後、次のコマンドで API Key を表示せずに接続を確認できます。`status` が `ok` なら認証、API 呼び出し、型付き応答の検証まで成功しています。
+
+```powershell
+$jevSkill = Join-Path $env:USERPROFILE ".codex\skills\jev-into-codex"
+@'
+{
+  "state": "JEV connectivity check: the service is ready.",
+  "questions": {
+    "ready": {
+      "type": "noul",
+      "instructions": "Does the state explicitly state that the service is ready?"
+    }
+  }
+}
+'@ | python (Join-Path $jevSkill "scripts\jev_decide.py")
+```
+
 ## JEV の呼び出しは fail-open で止める
 
-同梱する `scripts/jev_decide.py` は TypeSafe の `POST /v1/systemone` を呼び、`choice`、`score`、`noul` の入力と応答を検証します。Choice と Score では、候補・確率分布・確信度の整合まで確認します。
+同梱する `scripts/jev_decide.py` は TypeSafe の `POST /v1/systemone` を呼び、`choice`、`score`、`noul` の入力と応答を検証します。Choice と Score では、候補・確率分布・確信度の整合を確認します。Score では水準との対応表、確率加重値、利用量も検証します。
 
 API キー未設定、通信障害、レート制限後の再試行失敗、応答不整合、機密情報らしき入力では、スクリプトは判断結果を作りません。`unavailable`、`invalid_response`、`blocked_sensitive` を返し、Codex は決定的ロジック、追加調査、生成 LLM、または人の確認へ戻ります。
 
