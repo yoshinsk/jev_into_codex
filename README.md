@@ -15,9 +15,14 @@ Codex は依頼がスキルの説明に合うと判断すると、利用者が `
 
 ## インストール
 
+Git と Python 3.10 以上を用意し、次のコマンドを実行してください。[インストーラー](install.py) がスキルを配置し、既存の `AGENTS.md` の末尾に [JEV の利用条件](docs/AGENTS.fragment.md) を自動で追記します。手作業での貼り付けは不要です。
+
 ```powershell
-npx skills add yoshinsk/jev_into_codex --skill jev-into-codex -g
+git clone https://github.com/yoshinsk/jev_into_codex.git
+python jev_into_codex/install.py
 ```
+
+すでにリポジトリを取得している場合は、そのフォルダで `git pull --ff-only` を実行してから `python install.py` を実行します。更新時は同名スキルの配布ファイルを置き換えます。従来の `npx skills add` だけでは共通指示は追加されません。
 
 TypeSafe の API キーは環境変数 `TYPESAFE_API_KEY` に設定してください。キーをリポジトリ、`.env`、コマンド引数、ログ、会話に書かないでください。
 
@@ -25,7 +30,11 @@ TypeSafe の API キーは環境変数 `TYPESAFE_API_KEY` に設定してくだ�
 
 ## 別のチャットにも共通の判断基準を適用する
 
-スキルのインストール後に [共通指示の例](docs/AGENTS.fragment.md) を開き、全文をユーザーの `~/.codex/AGENTS.md` の末尾に一度だけ追加します。ファイルがなければ作成してください。`CODEX_HOME` を指定している場合は、そのフォルダの `AGENTS.md` を使います。インストールコマンドだけでは共通指示は追加されません。
+標準の配置先は `~/.codex/skills/jev-into-codex`、共通指示の保存先は `~/.codex/AGENTS.md` です。`CODEX_HOME` を指定している場合は、そのフォルダを `~/.codex` の代わりに使います。
+
+インストーラーはファイルがなければ作成します。既存の本文や改行はそのまま残します。`Appended` は追記済み、`Unchanged` は同じ見出しがあったため変更しなかったことを示します。以前に手動で追加した節や、追加後に編集した節も、見出しが `## JEV による判断（jev-into-codex）` なら維持します。
+
+既存の `AGENTS.md` が UTF-8 で読み取れない場合は追記を中止します。文字コードを確認してから再実行してください。作業後は新しいチャットを開きます。共通指示が反映されない場合は、[Codex が優先して読む](https://developers.openai.com/codex/guides/agents-md) `AGENTS.override.md` に指示がないか確認してください。
 
 検索結果の選別など、専用スキルが扱う判断はそのスキルに任せます。たとえば `jev-search` が検索結果を評価したら、同じ材料と基準で汎用スキルに再評価を依頼しません。失敗した場合も別の経路で再送しません。この使い分けは Codex への指示で、別プロセスからの同時実行を制限するものではありません。
 
@@ -45,7 +54,8 @@ Windows のユーザー環境変数に API キーを保存します。設定フ�
 スクリプトは `model` を省略すると安定版を指す `jev-latest` を使います。参照先は更新されるため、実際に応答したバージョンは結果の `model` で確認してください。特定のバージョンを使う場合は、[公開モデル一覧](https://docs.typesafe.ai/models) のモデル ID を `state` と同じ階層の `model` に指定します。
 
 ```powershell
-$jevSkill = Join-Path $env:USERPROFILE ".codex\skills\jev-into-codex"
+$codexDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE ".codex" }
+$jevSkill = Join-Path $codexDir "skills\jev-into-codex"
 if (-not (Test-Path (Join-Path $jevSkill "scripts\jev_decide.py"))) {
     $jevSkill = Join-Path $env:USERPROFILE ".agents\skills\jev-into-codex"
 }
@@ -124,6 +134,7 @@ skills/jev-into-codex/
 '@ | python skills/jev-into-codex/scripts/jev_decide.py --dry-run
 
 python -m unittest discover -s skills/jev-into-codex/tests -v
+python -m unittest discover -s tests -v
 ```
 
 ## 参照資料
