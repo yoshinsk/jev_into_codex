@@ -6,7 +6,11 @@
 from __future__ import annotations
 
 import importlib.util
+import io
+import json
+import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -145,6 +149,28 @@ class JevDecideContractTests(unittest.TestCase):
         self.assertIsNone(problem)
         self.assertIsNotNone(request)
         self.assertTrue(jev_decide.contains_sensitive_input(request))
+
+    def test_execution_log_excludes_content_and_distinguishes_skips(self) -> None:
+        """複数の質問を一度だけ送り、送信しなかった場合も本文なしで区別する。"""
+
+        payload = {**REQUEST, "model": "private-model-name"}
+        with tempfile.TemporaryDirectory() as directory, (
+            patch.dict(jev_decide.os.environ, {"CODEX_HOME": directory, "TYPESAFE_API_KEY": "test-only"})
+        ), patch.object(jev_decide, "call_api", return_value=(self.valid_response(), None)) as api:
+            for args, data in [([], payload), (["--dry-run"], payload),
+                               ([], {**payload, "state": {"password": "example-only"}})]:
+                with patch("sys.argv", ["jev", *args]), patch("sys.stdout", new_callable=io.StringIO), patch.object(
+                    jev_decide, "read_input", return_value=data
+                ):
+                    self.assertEqual(jev_decide.main(), 0)
+            api.assert_called_once()
+            lines = (Path(directory) / "logs/jev-into-codex.jsonl").read_text().splitlines()
+            rows = [json.loads(line) for line in lines]
+            self.assertEqual([row["status"] for row in rows], ["ok", "dry_run", "blocked_sensitive"])
+            self.assertEqual([row["model"] for row in rows], ["jev-1.14.0", "other", "other"])
+            for row in rows:
+                self.assertEqual(set(row), {"utc", "elapsed_ms", "types", "model", "status"})
+                self.assertEqual(row["types"], ["choice", "noul", "score"])
 
     def test_declares_implicit_coding_agent_activation(self) -> None:
         """Codex が発見時に暗黙起動条件を受け取れるパッケージ構成を保つ。"""

@@ -14,6 +14,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -293,6 +294,29 @@ def read_input(input_path: str | None) -> Any:
     return json.loads(source)
 
 
+def record_execution(start: float, request: dict[str, Any], status: str, model: str = "") -> None:
+    """判断の内容や任意の識別子を残さず、実行単位で集計用の記録を追記する。"""
+
+    # 外部から受け取るモデル名はバージョン番号と既知の別名に限定する。
+    name = model or request.get("model", DEFAULT_MODEL)
+    entry = {
+        "utc": datetime.now(timezone.utc).isoformat(),
+        "types": sorted({q["type"] for q in request.get("questions", {}).values()}),
+        "model": name if re.fullmatch(r"jev-(?:latest|preview|[0-9]{1,4}(?:\.[0-9]{1,4}){2})", name) else "other",
+        "elapsed_ms": round((time.monotonic() - start) * 1000),
+        "status": status,
+    }
+    try:
+        directory = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "logs"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = directory / "jev-into-codex.jsonl"
+        # 1 行をまとめて追記し、記録の失敗で API の結果を失わないようにする。
+        with open(path, "ab", opener=lambda p, flags: os.open(p, flags, 0o600)) as log:
+            log.write((json.dumps(entry) + "\n").encode("ascii"))
+    except OSError:
+        print("JEV execution log unavailable", file=sys.stderr)
+
+
 def main() -> int:
     """入力を確認し、通常の実行時は API の応答も検証して結果を JSON で返す。"""
 
@@ -302,29 +326,38 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=10.0, help="HTTP timeout in seconds (1-30)")
     parser.add_argument("--retries", type=int, default=2, help="Retries for HTTP 429/529 only (0-3)")
     args = parser.parse_args()
+    start = time.monotonic()
+
+    def finish(result: dict[str, Any]) -> None:
+        """検証だけの実行も区別できるよう、結果の状態を記録してから返す。"""
+
+        record_execution(start, request_payload or {}, result["status"], result.get("model", ""))
+        emit(result)
+
+    request_payload = None
 
     if not 1 <= args.timeout <= 30 or not 0 <= args.retries <= 3:
-        emit({"status": "invalid_input", "reason": "timeout must be 1-30 and retries must be 0-3"})
+        finish({"status": "invalid_input", "reason": "timeout must be 1-30 and retries must be 0-3"})
         return 2
 
     try:
         raw_request = read_input(args.input)
     except (OSError, UnicodeError, json.JSONDecodeError):
-        emit({"status": "invalid_input", "reason": "request must be readable UTF-8 JSON"})
+        finish({"status": "invalid_input", "reason": "request must be readable UTF-8 JSON"})
         return 2
 
     request_payload, problem = validate_request(raw_request)
     if problem:
-        emit({"status": "invalid_input", "reason": problem})
+        finish({"status": "invalid_input", "reason": problem})
         return 2
     assert request_payload is not None
 
     if contains_sensitive_input(request_payload):
-        emit({"status": "blocked_sensitive", "reason": "sensitive_input_detected"})
+        finish({"status": "blocked_sensitive", "reason": "sensitive_input_detected"})
         return 0
 
     if args.dry_run:
-        emit(
+        finish(
             {
                 "status": "dry_run",
                 "model": request_payload["model"],
@@ -335,21 +368,20 @@ def main() -> int:
 
     api_key = os.environ.get("TYPESAFE_API_KEY")
     if not api_key:
-        emit({"status": "unavailable", "reason": "missing_typesafe_api_key"})
+        finish({"status": "unavailable", "reason": "missing_typesafe_api_key"})
         return 0
 
     response, failure = call_api(request_payload, api_key, args.timeout, args.retries)
     if failure:
-        emit({"status": "unavailable", "reason": failure})
+        finish({"status": "unavailable", "reason": failure})
         return 0
-    assert response is not None
 
     response_problem = validate_response(request_payload, response)
     if response_problem:
-        emit({"status": "invalid_response", "reason": response_problem})
+        finish({"status": "invalid_response", "reason": response_problem})
         return 0
 
-    emit({"status": "ok", "model": response["model"], "answers": response["answers"], "usage": response.get("usage")})
+    finish({"status": "ok", "model": response["model"], "answers": response["answers"], "usage": response.get("usage")})
     return 0
 
 
