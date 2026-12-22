@@ -1,6 +1,6 @@
 """skills/jev-into-codex/tests/test_jev_decide.py
 
-Jev 実行器の局所安全ゲートと API 応答契約を、ネットワーク接続なしで検証する。
+外部に接続せずに、送信前の機密情報の検出と Jev の応答の検証をテストする。
 """
 
 from __future__ import annotations
@@ -44,13 +44,37 @@ REQUEST = {
 
 
 class JevDecideContractTests(unittest.TestCase):
-    """外部 API に依存しない契約と fail-open の分岐を確認する。"""
+    """API の仕様に合う応答と、採用しない応答を区別できるか確認する。"""
+
+    def test_default_and_explicit_models(self) -> None:
+        """モデルを省略すると安定版を選び、指定した場合はその値を保つ。"""
+
+        payload = {"state": REQUEST["state"], "questions": REQUEST["questions"]}
+        for model in (None, "jev-preview", "jev-1.16.0"):
+            with self.subTest(model=model):
+                request, error = jev_decide.validate_request(
+                    payload if model is None else {**payload, "model": model}
+                )
+                self.assertIsNone(error)
+                self.assertEqual(request["model"], model or "jev-latest")
+
+    def test_fractional_score_and_validation_order(self) -> None:
+        """小数の加重平均を受け入れ、複数の誤りがあれば最初の質問のエラーを返す。"""
+
+        response = self.valid_response()
+        answers = response["answers"]
+        answers["severity"].update(score=1.25, probabilities={"0": 0, "1": 0.75, "2": 0.25})
+        self.assertIsNone(jev_decide.validate_response(REQUEST, response))
+        answers["urgent"]["noul"] = 1.1
+        answers["severity"]["confidence"] = -1
+        self.assertEqual(jev_decide.validate_response(REQUEST, response),
+                         "noul 'urgent' is outside the probability range")
 
     def valid_response(self) -> dict:
         """全質問型と必須メタデータを満たす API 応答の基準値を作る。"""
 
         return {
-            "model": "jev-1.13.0",
+            "model": "jev-1.14.0",
             "answers": {
                 "route": {
                     "type": "choice",

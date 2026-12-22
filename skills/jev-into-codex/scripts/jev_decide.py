@@ -2,8 +2,8 @@
 """skills/jev-into-codex/scripts/jev_decide.py
 
 Jev の System One API を安全に呼び、型付きの応答だけを標準出力へ返す。
-入力の状態・質問・API キーは記録しない。API キー未設定、通信障害、応答不整合、
-機密情報らしき入力は fail-open の JSON を返し、呼び出し元が別の判断経路へ戻れるようにする。
+入力や API キーは記録しない。キーの未設定、通信障害、応答の不整合、
+機密情報の可能性がある入力を検出した場合は、呼び出し元に理由を JSON で返す。
 """
 
 from __future__ import annotations
@@ -108,7 +108,7 @@ def validate_question(question_id: str, question: Any) -> str | None:
 
 
 def validate_request(payload: Any) -> tuple[dict[str, Any] | None, str | None]:
-    """入力を API の最小契約へ正規化し、送信前に誤った質問を止める。"""
+    """入力を API が受け取る形式に整え、質問の形式を送信前に確認する。"""
 
     if not isinstance(payload, dict):
         return None, "request must be a JSON object"
@@ -175,8 +175,43 @@ def validate_probability_map(probabilities: Any, expected_keys: set[str]) -> boo
     return abs(sum(float(value) for value in probabilities.values()) - 1.0) <= 0.001
 
 
+def validate_choice_answer(question_id: str, question: dict[str, Any], answer: dict[str, Any]) -> str | None:
+    """候補ごとの確率を確認し、選ばれた候補の確率が最大かを調べる。"""
+
+    expected = set(question["criteria"])
+    probabilities = answer.get("probabilities")
+    selected = answer.get("choice")
+    if selected not in expected or not validate_probability_map(probabilities, expected):
+        return f"choice '{question_id}' has invalid options or probabilities"
+    if float(probabilities[selected]) + 0.001 < max(float(value) for value in probabilities.values()):
+        return f"choice '{question_id}' is not the highest-probability option"
+    return None
+
+
+def validate_score_answer(question_id: str, question: dict[str, Any], answer: dict[str, Any]) -> str | None:
+    """評価の段階と確率の対応を確認し、加重平均と採点結果を照合する。"""
+
+    expected = {str(index) for index in range(len(question["criteria"]))}
+    score = answer.get("score")
+    legend = answer.get("legend")
+    probabilities = answer.get("probabilities")
+    if not is_number(score) or not 0 <= score <= len(expected) - 1:
+        return f"score '{question_id}' is not numeric"
+    if not isinstance(legend, dict) or set(legend) != expected or not all(
+        isinstance(level, str) and isinstance(description, str)
+        for level, description in legend.items()
+    ):
+        return f"score '{question_id}' has invalid legend"
+    if not validate_probability_map(probabilities, expected):
+        return f"score '{question_id}' has invalid probabilities"
+    weighted_score = sum(int(level) * float(probability) for level, probability in probabilities.items())
+    if abs(float(score) - weighted_score) > 0.01:
+        return f"score '{question_id}' does not match its probability-weighted value"
+    return None
+
+
 def validate_response(request: dict[str, Any], response: Any) -> str | None:
-    """型安全な API 契約が壊れた応答を採用せず、呼び出し元へ fail-open を返す。"""
+    """応答全体を確認した後、質問の順に回答を検証し、最初のエラーを返す。"""
 
     if not isinstance(response, dict) or not isinstance(response.get("model"), str):
         return "response is missing model metadata"
@@ -205,36 +240,17 @@ def validate_response(request: dict[str, Any], response: Any) -> str | None:
             return f"{question_type} '{question_id}' has invalid confidence"
 
         if question_type == "choice":
-            expected = set(question["criteria"])
-            probabilities = answer.get("probabilities")
-            selected = answer.get("choice")
-            if selected not in expected or not validate_probability_map(probabilities, expected):
-                return f"choice '{question_id}' has invalid options or probabilities"
-            if float(probabilities[selected]) + 0.001 < max(float(value) for value in probabilities.values()):
-                return f"choice '{question_id}' is not the highest-probability option"
+            problem = validate_choice_answer(question_id, question, answer)
         else:
-            expected = {str(index) for index in range(len(question["criteria"]))}
-            score = answer.get("score")
-            legend = answer.get("legend")
-            probabilities = answer.get("probabilities")
-            if not is_number(score) or not 0 <= score <= len(expected) - 1:
-                return f"score '{question_id}' is not numeric"
-            if not isinstance(legend, dict) or set(legend) != expected or not all(
-                isinstance(level, str) and isinstance(description, str)
-                for level, description in legend.items()
-            ):
-                return f"score '{question_id}' has invalid legend"
-            if not validate_probability_map(probabilities, expected):
-                return f"score '{question_id}' has invalid probabilities"
-            weighted_score = sum(int(level) * float(probability) for level, probability in probabilities.items())
-            if abs(float(score) - weighted_score) > 0.01:
-                return f"score '{question_id}' does not match its probability-weighted value"
+            problem = validate_score_answer(question_id, question, answer)
+        if problem:
+            return problem
 
     return None
 
 
 def call_api(request_payload: dict[str, Any], api_key: str, timeout: float, retries: int) -> tuple[dict[str, Any] | None, str | None]:
-    """429・529 だけを指数バックオフで再試行し、他の障害は遅延なく fail-open にする。"""
+    """429 と 529 の場合だけ待ち時間を倍にしながら再試行し、その他のエラーはすぐに返す。"""
 
     body = json.dumps(request_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     for attempt in range(retries + 1):
@@ -278,7 +294,7 @@ def read_input(input_path: str | None) -> Any:
 
 
 def main() -> int:
-    """安全ゲート、dry-run、API 呼び出し、応答検証を順に行い、常に機械可読な結果を返す。"""
+    """入力を確認し、通常の実行時は API の応答も検証して結果を JSON で返す。"""
 
     parser = argparse.ArgumentParser(description="Call Jev with a validated structured-decision request.")
     parser.add_argument("--input", help="UTF-8 JSON request file; omit to read stdin")
